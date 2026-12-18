@@ -100,6 +100,10 @@ DEFAULTS = {
         # launchd labels in restart_labels, and exit so launchd starts the watcher on the current Python. 0 switches it off.
         "denied_restart_seconds": 600,
         "restart_labels": [],
+        # After the Mac slept sleep_note_minutes or more: one "Mac was asleep" ntfy note and a catch-up (0 = off).
+        "sleep_note_minutes": 20,
+        # Write <data_root>/watchdog/mac_heartbeat this often, for the NAS watchdog (`lpr watch --install-watchdog`; 0 = off).
+        "share_heartbeat_seconds": 300,
         # After each batch, merge duplicate sightings of one plate (same plate within dedupe_window seconds, or a
         # misread of it in the same clip): the clearer frame is kept, the others go to <data_root>/trash. See `lpr dedupe`.
         "dedupe": True,

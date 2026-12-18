@@ -125,6 +125,8 @@ Every one of these is also a `lpr process` flag (`lpr process -h`).
 | `max_batch` | 60 | Most clips in one batch, newest first, so a backlog never holds up new clips. The rest go in the next batches. 0 means no limit. |
 | `denied_restart_seconds` | 600 | When every cycle fails with "Operation not permitted" on the share for this long, send one alert, restart the `restart_labels`, and exit so launchd starts the watcher again. 0 switches it off. See [watcher-and-alerts.md](watcher-and-alerts.md#access-denied-after-a-python-update). |
 | `restart_labels` | `[]` | launchd labels to restart together with the watcher in that case, for example the review server's. |
+| `sleep_note_minutes` | 20 | When the Mac slept this long, send one "Mac was asleep" note on wake and start a catch-up from 30 minutes before the sleep. 0 switches it off. |
+| `share_heartbeat_seconds` | 300 | Write the time to `<data_root>/watchdog/mac_heartbeat` this often, for the NAS watchdog. 0 switches it off. |
 
 **Day and night.** By day the watcher keeps the laptop cool: `workers` worker, `day_threads` threads, low priority. From
 `night_start` to `night_end` it uses `night_workers` workers at normal priority and catches up on the day's backlog. The weekly

@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ### Added
 
+- Watcher: a "Mac was asleep" ntfy note after a sleep of `sleep_note_minutes` (20) or more, with the hours missed, followed by a catch-up from 30 minutes before the sleep.
+- NAS watchdog: the watcher writes `<data_root>/watchdog/mac_heartbeat` every `share_heartbeat_seconds` (300), and `lpr watch --install-watchdog` installs a script for the file server that alerts when the heartbeat stops while clips keep arriving, and when the camera sends no clip for 3 hours by day.
 - Watcher: multi-day catch-up. A catch-up now reads every day back to its start, ends when no unread clip is left (`catchup_hours`, now 168, is only a safety limit), survives a restart through `<home>/catchup_from`, and can be started by hand by writing a start time to that file. Each cycle reads today first, then one batch from an older day. Clips from days before yesterday send no watchlist alert.
 - Watcher: restarts itself after `denied_restart_seconds` (600) of "Operation not permitted" on the share, as happens after Homebrew replaces the Python it runs on. It sends one alert, restarts the launchd labels in `restart_labels`, and exits for launchd to start it again.
 - Watcher: remounts a dropped share by itself. While the camera folder is missing it tries every `remount_seconds` (120), once the server's SMB port answers, with the login saved in the macOS keychain. The share address is remembered while mounted.
