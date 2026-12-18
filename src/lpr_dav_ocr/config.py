@@ -91,10 +91,15 @@ DEFAULTS = {
         "night_lookback_minutes": 840,
         # Share drops. While the camera folder is missing, remount the share every remount_seconds once its SMB port answers
         # (macOS keychain login, as Finder's Connect to Server; 0 switches it off). When it returns after an outage, also read the
-        # clips that arrived meanwhile (today and yesterday) for catchup_hours. A batch holds at most max_batch clips, newest first.
+        # clips that arrived meanwhile, on every day back to the drop, until none is left; catchup_hours is a safety limit
+        # (0 switches catch-up off). A batch holds at most max_batch clips, newest first.
         "remount_seconds": 120,
-        "catchup_hours": 24,
+        "catchup_hours": 168,
         "max_batch": 60,
+        # PermissionError on the share for denied_restart_seconds (seen after a Homebrew Python update): alert, kickstart the
+        # launchd labels in restart_labels, and exit so launchd starts the watcher on the current Python. 0 switches it off.
+        "denied_restart_seconds": 600,
+        "restart_labels": [],
         # After each batch, merge duplicate sightings of one plate (same plate within dedupe_window seconds, or a
         # misread of it in the same clip): the clearer frame is kept, the others go to <data_root>/trash. See `lpr dedupe`.
         "dedupe": True,

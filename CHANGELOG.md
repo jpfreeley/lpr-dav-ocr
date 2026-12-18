@@ -6,6 +6,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ### Added
 
+- Watcher: multi-day catch-up. A catch-up now reads every day back to its start, ends when no unread clip is left (`catchup_hours`, now 168, is only a safety limit), survives a restart through `<home>/catchup_from`, and can be started by hand by writing a start time to that file. Each cycle reads today first, then one batch from an older day. Clips from days before yesterday send no watchlist alert.
+- Watcher: restarts itself after `denied_restart_seconds` (600) of "Operation not permitted" on the share, as happens after Homebrew replaces the Python it runs on. It sends one alert, restarts the launchd labels in `restart_labels`, and exits for launchd to start it again.
 - Watcher: remounts a dropped share by itself. While the camera folder is missing it tries every `remount_seconds` (120), once the server's SMB port answers, with the login saved in the macOS keychain. The share address is remembered while mounted.
 - Watcher: catch-up after an outage. When the share returns after more than 10 minutes, the watcher also reads the clips that arrived while it was gone (today and yesterday) for `catchup_hours` (24). A batch holds at most `max_batch` (60) clips, newest first, so a backlog never holds up new clips.
 - Watcher: the share probe also pings the router (this Mac's own network) and says when the server name does not resolve. The server name is remembered, so a watcher started while the share is gone can still probe it.
@@ -19,6 +21,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 - Review page, **Pair check** view: for every pair of verified or auto-accepted plates that are one character apart, it shows the plate with less support (a vehicle in the ticket data, then verified by you, then more sightings), with the other plate named in the reason. Saving a label from this view marks the plate as checked and it leaves the queue.
 
 ### Fixed
+- Watcher: an outage longer than about a day was never fully caught up. The watcher only looked at today's and yesterday's folders, and the catch-up window closed after 24 hours.
 - Watcher: the heartbeat is also touched every 30 seconds while a reading or second-pass step runs, so a large backlog is not mistaken for a stopped watcher. As a fallback for the detached cleanup and vehicle jobs, the Operations page allows up to 60 minutes of quiet while one of them runs. The watcher error line now says how long ago the error happened.
 - A clip is counted once when the SMB folder lists it several times (seen on a folder of about 250 clips that listed 4,096 entries). It inflated the clips-waiting count and could hand the same clip to the reader repeatedly.
 - Watcher quiet alert: the watcher writes `watch_heartbeat` every cycle and the page measures idle time from it, so a night with no traffic no longer looks like a stopped watcher.
