@@ -205,13 +205,14 @@ Mark such a frame as the **gold standard** of its plate. A plate has one at a ti
 
 Some text is printed on plates or vehicles but is never the plate: on New York plates the banner reads `NEWYORK`, Texas plates read `TEXAS`, and delivery trucks carry `FEDEX` and `FEDEX.COM`. On the author's
 data every one of the 20 labeled `NEWYORK` reads was wrong (5 not a plate, 12 fixed to the real plate, 3 obstructed), and
-the reader gives it with high confidence. `review.not_plate_texts` (default `NEWYORK` and its clipped misreads `NEWYOR`, `NEWYORE`, `EWYORK`, `EWYOR` and `WYORK`, plus `TEXAS`, `FEDEX` and `FEDEXCOM`) lists exact words like this:
+the reader gives it with high confidence. `review.not_plate_texts` (default the 50 state names without spaces, the clipped misreads `NEWYOR`, `NEWYORE`, `EWYORK`, `EWYOR` and `WYORK`, plus `FEDEX` and `FEDEXCOM`) lists exact words like this:
 
 - A read that is exactly one of these words is **never auto-approved**, even with high confidence and both passes agreeing.
 - It is **auto-rejected**, unless the second pass found plate-shaped text elsewhere in the same frame. Then it stays in
   review, and the **best guess** is that other text ("the first read is the state banner, not a plate").
 - Only the exact word counts (`NEWYORKS` is not matched), and it is a list you set, not a rule about letters, so ordinary
-  plates are never filtered by their characters. Add other words you see, for example the name of a state or a slogan.
+  plates are never filtered by their characters. A vanity plate that spells a state name exactly
+  would be rejected too; label it and your label wins. Add other words you see, for example a slogan. A list in your config replaces the default.
 
 ## "Same last four" hints
 

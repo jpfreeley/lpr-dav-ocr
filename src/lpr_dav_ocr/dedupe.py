@@ -28,6 +28,8 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
+from .config import NOT_PLATE_TEXTS
+
 FPS = 30
 TLC_RX = re.compile(r"[TY]\d{6}[A-Z]")
 STD_RX = re.compile(r"[A-Z]{3}\d{4}")
@@ -90,7 +92,7 @@ def load_registry(root):
     return out
 
 
-def candidates(day_dir, labels, skip, reject_aspect=3.5, fps=FPS, not_plate_texts=("NEWYORK", "NEWYOR", "NEWYORE", "EWYORK", "EWYOR", "WYORK", "TEXAS", "FEDEX", "FEDEXCOM")):
+def candidates(day_dir, labels, skip, reject_aspect=3.5, fps=FPS, not_plate_texts=NOT_PLATE_TEXTS):
     """The reads of one day that may be merged: dicts with plate, t, conf, agree, human, box, image."""
     sp = {r["image"]: r for r in _rows(Path(day_dir) / "second_pass.csv")}
     out, seen = [], set()

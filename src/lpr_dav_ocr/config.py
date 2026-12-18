@@ -11,6 +11,18 @@ import os
 import tomllib
 from pathlib import Path
 
+# Words printed on plates or vehicles that are never the plate: the state names (without spaces, as the reader returns them),
+# clipped misreads of NEWYORK, and a delivery company.
+STATE_NAMES = (
+    "ALABAMA", "ALASKA", "ARIZONA", "ARKANSAS", "CALIFORNIA", "COLORADO", "CONNECTICUT", "DELAWARE", "FLORIDA", "GEORGIA",
+    "HAWAII", "IDAHO", "ILLINOIS", "INDIANA", "IOWA", "KANSAS", "KENTUCKY", "LOUISIANA", "MAINE", "MARYLAND",
+    "MASSACHUSETTS", "MICHIGAN", "MINNESOTA", "MISSISSIPPI", "MISSOURI", "MONTANA", "NEBRASKA", "NEVADA", "NEWHAMPSHIRE",
+    "NEWJERSEY", "NEWMEXICO", "NEWYORK", "NORTHCAROLINA", "NORTHDAKOTA", "OHIO", "OKLAHOMA", "OREGON", "PENNSYLVANIA",
+    "RHODEISLAND", "SOUTHCAROLINA", "SOUTHDAKOTA", "TENNESSEE", "TEXAS", "UTAH", "VERMONT", "VIRGINIA", "WASHINGTON",
+    "WESTVIRGINIA", "WISCONSIN", "WYOMING",
+)
+NOT_PLATE_TEXTS = STATE_NAMES + ("NEWYOR", "NEWYORE", "EWYORK", "EWYOR", "WYORK", "FEDEX", "FEDEXCOM")
+
 DEFAULTS = {
     "paths": {
         # Local, per-user state: OCR models, watchlist, notification topic, logs, caches.
@@ -71,7 +83,7 @@ DEFAULTS = {
         "confirmed_days": 365,
         # Exact texts that are printed on plates but are never the plate itself, such as the state banner. A read of one is
         # never auto-approved, and is auto-rejected unless the second pass found plate-shaped text elsewhere in the frame.
-        "not_plate_texts": ["NEWYORK", "NEWYOR", "NEWYORE", "EWYORK", "EWYOR", "WYORK", "TEXAS", "FEDEX", "FEDEXCOM"],
+        "not_plate_texts": list(NOT_PLATE_TEXTS),
     },
     "watch": {
         "poll_seconds": 60,

@@ -6,6 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ### Added
 
+- Review and duplicate merge: all 50 state names are known non-plate words by default (`review.not_plate_texts`), not only `NEWYORK` and `TEXAS`. The two steps now share one default list.
 - Watcher: a "Mac was asleep" ntfy note after a sleep of `sleep_note_minutes` (20) or more, with the hours missed, followed by a catch-up from 30 minutes before the sleep.
 - NAS watchdog: the watcher writes `<data_root>/watchdog/mac_heartbeat` every `share_heartbeat_seconds` (300), and `lpr watch --install-watchdog` installs a script for the file server that alerts when the heartbeat stops while clips keep arriving, and when the camera sends no clip for 3 hours by day.
 - Watcher: multi-day catch-up. A catch-up now reads every day back to its start, ends when no unread clip is left (`catchup_hours`, now 168, is only a safety limit), survives a restart through `<home>/catchup_from`, and can be started by hand by writing a start time to that file. Each cycle reads today first, then one batch from an older day. Clips from days before yesterday send no watchlist alert.
