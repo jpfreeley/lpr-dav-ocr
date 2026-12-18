@@ -905,7 +905,7 @@ class BannerTests(unittest.TestCase):
         from lpr_dav_ocr import config
         self.assertEqual(len(set(config.STATE_NAMES)), 50)
         self.assertTrue(set(config.STATE_NAMES) <= set(config.DEFAULTS["review"]["not_plate_texts"]))
-        self.assertTrue({"ARIZONA", "FLORIDA", "NEWJERSEY"} <= S.NOT_PLATE_TEXTS)
+        self.assertTrue({"ARIZONA", "FLORIDA", "NEWJERSEY", "NEWYO", "SLAND", "ERSEY"} <= S.NOT_PLATE_TEXTS)
 
     def test_only_the_exact_word_counts(self):
         self.assertEqual((self.item("NEWYORKS", "03")["banner"], self.item("NEWYORKS", "03")["auto"]), (False, True))

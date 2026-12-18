@@ -12,7 +12,7 @@ import tomllib
 from pathlib import Path
 
 # Words printed on plates or vehicles that are never the plate: the state names (without spaces, as the reader returns them),
-# clipped misreads of NEWYORK, and a delivery company.
+# clipped misreads of them seen in real data, and a delivery company.
 STATE_NAMES = (
     "ALABAMA", "ALASKA", "ARIZONA", "ARKANSAS", "CALIFORNIA", "COLORADO", "CONNECTICUT", "DELAWARE", "FLORIDA", "GEORGIA",
     "HAWAII", "IDAHO", "ILLINOIS", "INDIANA", "IOWA", "KANSAS", "KENTUCKY", "LOUISIANA", "MAINE", "MARYLAND",
@@ -21,7 +21,10 @@ STATE_NAMES = (
     "RHODEISLAND", "SOUTHCAROLINA", "SOUTHDAKOTA", "TENNESSEE", "TEXAS", "UTAH", "VERMONT", "VIRGINIA", "WASHINGTON",
     "WESTVIRGINIA", "WISCONSIN", "WYOMING",
 )
-NOT_PLATE_TEXTS = STATE_NAMES + ("NEWYOR", "NEWYORE", "EWYORK", "EWYOR", "WYORK", "FEDEX", "FEDEXCOM")
+NOT_PLATE_TEXTS = STATE_NAMES + (
+    "NEWYO", "NEWYOR", "NEWYORE", "EWYORK", "EWYOR", "WYORK", "NEWJERSE", "EWJERSEY", "JERSEY", "ERSEY", "SLAND",
+    "FEDEX", "FEDEXCOM",
+)
 
 DEFAULTS = {
     "paths": {
