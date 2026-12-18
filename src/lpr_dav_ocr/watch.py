@@ -6,7 +6,7 @@
   lpr watch --once                         one cycle, then exit
   lpr watch --replay YYYY-MM-DD [--send]   re-check already processed plates against the watchlist
 
-Every `--poll` seconds it looks at today's and yesterday's folders for clips whose end time (from the
+Every `--poll` seconds it looks at today's and yesterday's folders (after an outage, every day back to its start) for clips whose end time (from the
 file name) is within `--lookback` minutes, that are not in index.csv yet, and whose size has stopped
 growing. Those go through process_day.py and second_pass.py, then each new plate is checked against
 <home>/watchlist.csv. exact = same plate; possible = one wrong character. Alerts carry the
@@ -274,14 +274,24 @@ def maybe_cleanup():
 
 
 def cycle(cam, a, state):
+    """One pass over the camera folders. Today's folder first, then at most one batch from an older day, newest day first.
+    Returns True while a backlog is left: unread clips older than the normal window, inside a catch-up."""
     now = datetime.now()
     lookback = max(a.lookback, WCFG["night_lookback_minutes"]) if night(now) else a.lookback     # at night, catch up on clips the gentle day pace left behind
-    if state.get("catchup_from"):       # after an outage, also read what arrived while the share was gone
+    normal = lookback                   # unread clips older than this are the backlog
+    first = now.date() - timedelta(days=1)
+    if state.get("catchup_from"):       # after an outage, read everything since it began, on every day back to it
         lookback = max(lookback, (now - state["catchup_from"]).total_seconds() / 60)
-    for day in (now.date(), now.date() - timedelta(days=1)):
+        first = min(first, state["catchup_from"].date())
+    days = [now.date() - timedelta(days=i) for i in range((now.date() - first).days + 1)]     # newest first
+    backlog = ran_old = False
+    for day in days:
         d = cam / day.isoformat()
         if not d.is_dir():
             continue
+        if ran_old:                     # one older batch per cycle, so today's clips are never held up for long
+            backlog = backlog or bool(state.get("catchup_from"))
+            break
         frames = db_frames(cam, day)
         done = done_clips(frames)
         batch = []
@@ -289,12 +299,15 @@ def cycle(cam, a, state):
             end = clip_end(day, c.name)
             if c.name in done or not end or end < now - timedelta(minutes=lookback) or end > now - timedelta(seconds=a.settle):
                 continue
+            if end < now - timedelta(minutes=normal):
+                backlog = True
             size = c.stat().st_size
             if state["sizes"].get(c) == size:       # same size on two polls: the camera is done with it
                 batch.append(c)
             state["sizes"][c] = size
         if not batch:
             continue
+        ran_old = day != now.date()
         if len(batch) > WCFG["max_batch"] > 0:       # newest first, so a backlog never holds up live clips; the rest come next cycle
             batch = sorted(batch, key=lambda c: c.name, reverse=True)[:WCFG["max_batch"]]
         log(f"{day}: {len(batch)} new clip(s): " + ", ".join(c.name[:17] for c in batch[:6]) + (" ..." if len(batch) > 6 else ""))
@@ -308,23 +321,84 @@ def cycle(cam, a, state):
             continue
         run("-m", "lpr_dav_ocr.second_pass", frames, nice=nice, threads=threads)
         names = {c.name for c in batch}
-        check_matches(frames, names, send=not a.dry_run)
+        fresh = day >= now.date() - timedelta(days=1)      # a backlog from older days is indexed but sends no stale alerts
+        check_matches(frames, names, send=not a.dry_run and fresh)
         if WCFG["dedupe"] and not a.dry_run:
             merge_duplicates(frames, day, WCFG["dedupe_window"])
         state["last_ok"] = time.time()
+    return backlog
 
 
 REJECT_ASPECT = CFG["review"]["reject_aspect"]
 
 
-def start_catchup(state, now):
-    """Called when the share returns. After an outage of more than 10 minutes, widen the window to cover it, from 30 minutes
-    before the drop, for catchup_hours. cycle() only looks at today and yesterday, so that bounds it too."""
-    if not state.get("down_since") or now - state["down_since"] <= 600 or WCFG["catchup_hours"] <= 0:
+CATCHUP_FILE = "catchup_from"     # under the home folder: the catch-up start (ISO), so a restart keeps it
+
+
+def begin_catchup(state, frm, now, why=""):
+    """Read every clip since `frm`, on every day back to it, until none is left (catchup_hours is only a safety limit).
+    Saved to <home>/catchup_from so a restart keeps it. An earlier start already in progress is kept."""
+    if WCFG["catchup_hours"] <= 0 or (state.get("catchup_from") and state["catchup_from"] <= frm):
         return
-    state["catchup_from"] = datetime.fromtimestamp(state["down_since"]) - timedelta(minutes=30)
-    state["catchup_end"] = now + WCFG["catchup_hours"] * 3600
-    log(f"catching up on clips since {state['catchup_from']:%m-%d %H:%M}")
+    state["catchup_from"], state["catchup_end"] = frm, now + WCFG["catchup_hours"] * 3600
+    try:
+        W.HOME.mkdir(parents=True, exist_ok=True)
+        (W.HOME / CATCHUP_FILE).write_text(frm.isoformat(timespec="minutes") + "\n")
+    except OSError:
+        pass
+    log(f"catching up on clips since {frm:%m-%d %H:%M}" + (f" ({why})" if why else ""))
+
+
+def start_catchup(state, now):
+    """Called when the share returns. After an outage of more than 10 minutes, catch up from 30 minutes before the drop."""
+    if not state.get("down_since") or now - state["down_since"] <= 600:
+        return
+    begin_catchup(state, datetime.fromtimestamp(state["down_since"]) - timedelta(minutes=30), now, "after share outage")
+
+
+def load_catchup(state):
+    """Pick up a catch-up saved before a restart, or one started by hand: echo 2026-11-25T06:00 > <home>/catchup_from"""
+    p = W.HOME / CATCHUP_FILE
+    try:
+        frm = datetime.fromisoformat(p.read_text().strip())
+        mtime = p.stat().st_mtime
+    except (OSError, ValueError):
+        return
+    if state.get("catchup_from") != frm:
+        state["catchup_from"], state["catchup_end"] = frm, mtime + max(WCFG["catchup_hours"], 1) * 3600
+        log(f"catch-up since {frm:%m-%d %H:%M} loaded")
+
+
+def end_catchup(state, why):
+    if state.get("catchup_from"):
+        log(f"catch-up since {state['catchup_from']:%m-%d %H:%M} ended: {why}")
+    state["catchup_from"] = state["catchup_end"] = None
+    try:
+        (W.HOME / CATCHUP_FILE).unlink()
+    except OSError:
+        pass
+
+
+def denied(state, ex, now):
+    """macOS can refuse a long-running Python access to the share after Homebrew replaces that Python: the process runs a
+    deleted binary that has lost its network-volume grant, and every cycle fails with PermissionError. A fresh process on the
+    new binary works. So after denied_restart_seconds of it: one alert, kickstart the launchd labels in restart_labels (for
+    example the review server), and exit. launchd (KeepAlive) starts the watcher again on the current Python."""
+    if not isinstance(ex, PermissionError) or WCFG["denied_restart_seconds"] <= 0:
+        state["denied_since"] = None
+        return
+    state["denied_since"] = state.get("denied_since") or now
+    if now - state["denied_since"] < WCFG["denied_restart_seconds"]:
+        return
+    log(f"share access denied for {round((now - state['denied_since']) / 60)} min: restarting")
+    try:
+        W.notify("LPR watcher: restarted itself", "macOS refused access to the share (often after a Python update). "
+                 "The watcher restarted to fix it. If this repeats, check the watcher log.", 3, "arrows_counterclockwise")
+    except Exception:
+        pass
+    for label in WCFG["restart_labels"]:
+        subprocess.run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{label}"], capture_output=True)
+    sys.exit(75)
 
 
 def main(argv=None):
@@ -369,9 +443,12 @@ def main(argv=None):
                     state["host"] = share_host(cam.parent) or state["host"]
                     start_catchup(state, time.time())
                 state["down_since"] = None
+                load_catchup(state)
                 if state.get("catchup_end") and time.time() > state["catchup_end"]:
-                    state["catchup_from"] = state["catchup_end"] = None
-                cycle(cam, a, state)
+                    end_catchup(state, "safety limit reached")
+                backlog = cycle(cam, a, state)
+                if state.get("catchup_from") and not backlog:
+                    end_catchup(state, "no clips left")
                 maybe_refresh_vehicles()
                 maybe_cleanup()
             else:
@@ -392,6 +469,9 @@ def main(argv=None):
                         pass
         except Exception as ex:      # never let one bad cycle kill an unattended job
             log("cycle error:", repr(ex))
+            denied(state, ex, time.time())
+        else:
+            state["denied_since"] = None
         beat()
         if a.once:
             return

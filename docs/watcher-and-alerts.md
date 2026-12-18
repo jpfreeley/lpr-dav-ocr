@@ -68,7 +68,23 @@ When the share disappears the watcher also logs `share not visible` and a `share
 
 macOS does not remount a dropped share on its own. While the share is gone the watcher tries every `remount_seconds` (120): once the server's SMB port answers, it mounts the share again with the login saved in the keychain and logs `remounted smb://...`. If that fails it logs `remount failed:` and keeps trying. The share must have been mounted once with "Remember this password in my keychain" set. A closed lid or a sleeping Mac stops the watcher too, so the remount happens on the next wake on the home network.
 
-When the share returns it logs `share is back after N min`. After an outage of more than 10 minutes it also logs `catching up on clips since ...` and, for `catchup_hours`, picks up the clips that arrived while the share was gone, from 30 minutes before the drop, in today's and yesterday's folders. Watchlist alerts for those clips are sent as they are read, so they can arrive hours late; the alert gives the time the vehicle was seen.
+When the share returns it logs `share is back after N min`. After an outage of more than 10 minutes it also logs `catching up on clips since ...` and picks up the clips that arrived while the share was gone, from 30 minutes before the drop.
+
+### Catch-up
+
+A catch-up covers every day back to its start, not only today and yesterday, so an outage of several days is read in full. Each cycle reads today's new clips first, then one batch (`max_batch`) from an older day, newest day first. The catch-up ends when no unread clip older than the normal window is left, and logs `catch-up since ... ended: no clips left`. `catchup_hours` (168) is only a safety limit, for example when a clip fails every time.
+
+The start is saved in `<home>/catchup_from`, so a restart keeps it (`catch-up since ... loaded`). To read a past stretch by hand, write its start time there, and the watcher picks it up on the next cycle:
+
+```bash
+echo 2026-11-25T06:00 > ~/.lpr-ocr/catchup_from
+```
+
+Watchlist alerts are sent for today's and yesterday's clips, so they can arrive hours late; the alert gives the time the vehicle was seen. Clips from older days are indexed but send no alert, so a long backfill does not flood you with stale ones.
+
+### Access denied after a Python update
+
+When Homebrew upgrades Python it deletes the old version. A watcher started before the upgrade keeps running on the deleted binary, and macOS can then refuse it access to the share: every cycle logs `cycle error: PermissionError(1, 'Operation not permitted')`, and no clip is read. A new process on the new Python works. After `denied_restart_seconds` (600) of this the watcher sends one "restarted itself" alert, restarts the launchd labels in `restart_labels` (add the review server's label there if you run it under launchd, since it has the same problem), and exits. launchd starts it again. Run by hand, restart it yourself.
 
 ## Running it unattended (macOS)
 

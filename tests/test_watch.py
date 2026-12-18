@@ -316,3 +316,121 @@ class CycleWindowTests(unittest.TestCase):
             self.assertEqual(len(batches), 1)
             got = sorted(Path(x).name for x in batches[0])
             self.assertEqual(got, names[-WT.WCFG["max_batch"]:])      # the newest ones
+
+
+class MultiDayCatchupTests(unittest.TestCase):
+    """A catch-up reads every day back to its start, today first, one older batch per cycle, and ends with no backlog."""
+    def setUp(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        self.tmp = tempfile.TemporaryDirectory()
+        self.t = Path(self.tmp.name)
+        self.cam = self.t / "cam"
+        self.now = datetime.now().replace(microsecond=0)
+        self.a = SimpleNamespace(lookback=90, settle=45, dry_run=False)
+        self.batches, self.sends = [], []
+
+        def fake_run(*args, **kw):
+            if "--files-from" in args:
+                clips = [Path(x) for x in Path(args[3]).read_text().split()]
+                self.batches.append(sorted(c.parent.name for c in clips))
+                for c in clips:                                    # as the reader does: index what it read
+                    idx = self.t / "frames" / c.parent.name / "index.csv"
+                    idx.parent.mkdir(parents=True, exist_ok=True)
+                    idx.write_text("clip,plate\n" + c.name + ",ABC1234\n")
+            return SimpleNamespace(returncode=0, stderr="", stdout="")
+        self.patches = [mock.patch.object(WT, "night", return_value=False),
+                        mock.patch.object(WT, "db_frames", side_effect=lambda cam, day: self.t / "frames" / day.isoformat()),
+                        mock.patch.object(WT, "run", side_effect=fake_run),
+                        mock.patch.object(WT, "check_matches", side_effect=lambda f, n, send, label="": self.sends.append((f.name, send))),
+                        mock.patch.object(WT, "merge_duplicates"),
+                        mock.patch.object(W, "HOME", self.t / "home")]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    def clip(self, day, name="10.00.00-10.00.20[M][0@0][0].dav"):
+        from datetime import timedelta
+        d = self.cam / (self.now.date() - timedelta(days=day)).isoformat()
+        d.mkdir(parents=True, exist_ok=True)
+        (d / name).write_bytes(b"x")
+
+    def test_old_days_are_read_one_batch_per_cycle_and_send_no_alerts(self):
+        from datetime import timedelta
+        for day in (3, 4):
+            self.clip(day)
+        state = {"sizes": {}, "catchup_from": self.now - timedelta(days=5)}
+        self.assertTrue(WT.cycle(self.cam, self.a, state))         # first look at the sizes: backlog seen
+        self.assertEqual(self.batches, [])
+        self.assertTrue(WT.cycle(self.cam, self.a, state))         # one batch, the newer old day; the other waits
+        d3, d4 = ((self.now.date() - timedelta(days=k)).isoformat() for k in (3, 4))
+        self.assertEqual(self.batches, [[d3]])
+        self.assertEqual(self.sends, [(d3, False)])                # older than yesterday: indexed, no alert
+        WT.cycle(self.cam, self.a, state)
+        self.assertEqual(self.batches, [[d3], [d4]])
+
+    def test_without_catchup_only_today_and_yesterday(self):
+        self.clip(3)
+        state = {"sizes": {}}
+        self.assertFalse(WT.cycle(self.cam, self.a, state))
+        self.assertFalse(WT.cycle(self.cam, self.a, state))
+        self.assertEqual(self.batches, [])
+
+    def test_no_backlog_when_old_clips_are_done(self):
+        from datetime import timedelta
+        self.clip(2)
+        frames = self.t / "frames" / (self.now.date() - timedelta(days=2)).isoformat()
+        frames.mkdir(parents=True)
+        (frames / "index.csv").write_text("clip,plate\n10.00.00-10.00.20[M][0@0][0].dav,ABC1234\n")
+        state = {"sizes": {}, "catchup_from": self.now - timedelta(days=3)}
+        self.assertFalse(WT.cycle(self.cam, self.a, state))
+
+    def test_catchup_is_saved_loaded_and_ended(self):
+        from datetime import timedelta
+        frm = (self.now - timedelta(days=2)).replace(second=0)
+        state = {}
+        WT.begin_catchup(state, frm, 1000.0)
+        self.assertEqual((W.HOME / WT.CATCHUP_FILE).read_text().strip(), frm.isoformat(timespec="minutes"))
+        WT.begin_catchup(state, frm + timedelta(hours=1), 1000.0)  # a later start does not shorten it
+        self.assertEqual(state["catchup_from"], frm)
+        fresh = {}
+        WT.load_catchup(fresh)                                     # as after a restart
+        self.assertEqual(fresh["catchup_from"], frm)
+        WT.end_catchup(fresh, "no clips left")
+        self.assertIsNone(fresh["catchup_from"])
+        self.assertFalse((W.HOME / WT.CATCHUP_FILE).exists())
+        (W.HOME / WT.CATCHUP_FILE).write_text("not a date\n")
+        WT.load_catchup(fresh)                                     # a bad file is ignored
+        self.assertIsNone(fresh["catchup_from"])
+
+
+class DeniedRestartTests(unittest.TestCase):
+    """PermissionError on the share for denied_restart_seconds: one alert, restart the labels, exit for launchd."""
+    def test_restart_only_after_the_threshold(self):
+        from unittest import mock
+        limit = WT.WCFG["denied_restart_seconds"]
+        state = {}
+        with mock.patch.object(W, "notify") as notify, mock.patch.object(WT.subprocess, "run") as run, \
+             mock.patch.dict(WT.WCFG, {"restart_labels": ["com.example.lpr-review"]}):
+            WT.denied(state, PermissionError(1, "Operation not permitted"), 1000.0)
+            WT.denied(state, PermissionError(1, "Operation not permitted"), 1000.0 + limit - 1)
+            notify.assert_not_called()
+            WT.denied(state, OSError(5, "Input/output error"), 1000.0 + limit)     # another error resets the clock
+            self.assertIsNone(state["denied_since"])
+            WT.denied(state, PermissionError(1, "Operation not permitted"), 2000.0)
+            with self.assertRaises(SystemExit):
+                WT.denied(state, PermissionError(1, "Operation not permitted"), 2000.0 + limit)
+            notify.assert_called_once()
+            self.assertIn("com.example.lpr-review", run.call_args[0][0][-1])
+
+    def test_switched_off(self):
+        from unittest import mock
+        state = {}
+        with mock.patch.dict(WT.WCFG, {"denied_restart_seconds": 0}), mock.patch.object(W, "notify") as notify:
+            WT.denied(state, PermissionError(1, "x"), 0.0)
+            WT.denied(state, PermissionError(1, "x"), 1e9)
+            notify.assert_not_called()
