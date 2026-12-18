@@ -5,6 +5,7 @@
   lpr watch --test-alert                   send one test notification
   lpr watch --once                         one cycle, then exit
   lpr watch --replay YYYY-MM-DD [--send]   re-check already processed plates against the watchlist
+  lpr watch --install-watchdog [SERVER_CAMERA_DIR]   copy the NAS watchdog into <data_root>/watchdog
 
 Every `--poll` seconds it looks at today's and yesterday's folders (after an outage, every day back to its start) for clips whose end time (from the
 file name) is within `--lookback` minutes, that are not in index.csv yet, and whose size has stopped
@@ -379,6 +380,72 @@ def end_catchup(state, why):
         pass
 
 
+def check_sleep(state, wall=None, mono=None):
+    """Detect that the Mac slept since the last loop: the monotonic clock stops during sleep, the wall clock does not, so a
+    long batch advances both and is not mistaken for sleep. After a sleep of sleep_note_minutes or more: one ntfy note and a
+    catch-up from 30 minutes before the sleep. Returns the minutes slept, or 0."""
+    wall = time.time() if wall is None else wall
+    mono = time.monotonic() if mono is None else mono
+    last = state.get("clock")
+    state["clock"] = (wall, mono)
+    if not last or WCFG["sleep_note_minutes"] <= 0:
+        return 0
+    slept = (wall - last[0]) - (mono - last[1])
+    if slept < WCFG["sleep_note_minutes"] * 60:
+        return 0
+    went, back = datetime.fromtimestamp(last[0]), datetime.fromtimestamp(wall)      # the last loop before the sleep, and now
+    log(f"Mac was asleep about {round(slept / 60)} min (since {went:%H:%M})")
+    begin_catchup(state, went - timedelta(minutes=30), wall, "after sleep")
+    try:
+        W.notify("LPR watcher: Mac was asleep", f"No clips were read from {went:%H:%M} to {back:%H:%M} ({round(slept / 60)} min) "
+                 "because the Mac was asleep. Catching up now.", 3, "zzz")
+    except Exception as ex:
+        log("sleep note not sent:", repr(ex))
+    return round(slept / 60)
+
+
+def watchdog_dir(cam):
+    cfg = dict(CFG)
+    cfg["paths"] = dict(CFG["paths"], camera_dir=str(cam))
+    return _config.data_root(cfg) / "watchdog"
+
+
+def share_beat(state, cam, now=None):
+    """Write the time to <data_root>/watchdog/mac_heartbeat every share_heartbeat_seconds, so the NAS watchdog can tell that
+    the watcher has stopped (Mac asleep or off, or failing) while clips keep arriving. Never raises."""
+    now = time.time() if now is None else now
+    if WCFG["share_heartbeat_seconds"] <= 0 or now - state.get("share_beat", 0) < WCFG["share_heartbeat_seconds"]:
+        return
+    state["share_beat"] = now
+    try:
+        d = watchdog_dir(cam)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "mac_heartbeat").write_text(datetime.fromtimestamp(now).isoformat(timespec="seconds") + "\n")
+    except OSError:
+        pass
+
+
+def install_watchdog(cam, server_cam=""):
+    """Copy the NAS watchdog script, the ntfy topic and the ntfy server into <data_root>/watchdog (owner-only files) and
+    return the folder. The topic is a secret: the folder must not be readable by others on the server."""
+    from importlib import resources
+    t = W.topic()
+    if not t:
+        raise SystemExit("no ntfy topic yet; run `lpr watch --init` first")
+    d = watchdog_dir(cam)
+    d.mkdir(parents=True, exist_ok=True)
+    script = d / "lpr_watchdog.sh"
+    script.write_bytes(resources.files("lpr_dav_ocr").joinpath("nas_watchdog.sh").read_bytes())
+    os.chmod(script, 0o700)
+    for name, value in (("ntfy_topic", t), ("ntfy_server", CFG["ntfy"]["server"])):
+        (d / name).write_text(value + "\n")
+        os.chmod(d / name, 0o600)
+    print(f"installed {script}")
+    print("On the server, schedule this every 15 minutes (for example a Synology task, as root), with the paths as the server sees them:")
+    print(f"  bash <data_root on the server>/watchdog/lpr_watchdog.sh {server_cam or '<camera folder on the server>'}")
+    return d
+
+
 def denied(state, ex, now):
     """macOS can refuse a long-running Python access to the share after Homebrew replaces that Python: the process runs a
     deleted binary that has lost its network-volume grant, and every cycle fails with PermissionError. A fresh process on the
@@ -413,6 +480,8 @@ def main(argv=None):
     ap.add_argument("--test-alert", action="store_true")
     ap.add_argument("--replay", metavar="YYYY-MM-DD", help="re-check processed plates of that day against the watchlist")
     ap.add_argument("--send", action="store_true", help="with --replay, really send")
+    ap.add_argument("--install-watchdog", nargs="?", const="", metavar="SERVER_CAMERA_DIR",
+                    help="copy the NAS watchdog into <data_root>/watchdog; optionally give the camera folder as the server sees it")
     a = ap.parse_args(argv)
 
     if a.init:
@@ -432,12 +501,17 @@ def main(argv=None):
         n = check_matches(frames, clips, send=a.send, label="replay: ")
         print(f"{n} alert(s) {'sent' if a.send else 'that would be sent'}")
         return
+    if a.install_watchdog is not None:
+        install_watchdog(cam, a.install_watchdog)
+        return
 
     state = {"sizes": {}, "last_ok": time.time(), "down_since": None, "down_alert": 0, "probed": 0, "host": share_host(cam.parent)}
     log(f"watching {cam}  poll {a.poll}s  lookback {a.lookback} min  watchlist {len(W.load())} plate(s)")
     while True:
         try:
+            check_sleep(state)
             if cam.is_dir():
+                share_beat(state, cam)
                 if state["down_since"]:
                     log(f"share is back after {round((time.time() - state['down_since']) / 60)} min")
                     state["host"] = share_host(cam.parent) or state["host"]

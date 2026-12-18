@@ -434,3 +434,121 @@ class DeniedRestartTests(unittest.TestCase):
             WT.denied(state, PermissionError(1, "x"), 0.0)
             WT.denied(state, PermissionError(1, "x"), 1e9)
             notify.assert_not_called()
+
+
+class SleepNoteTests(unittest.TestCase):
+    """check_sleep(): a gap in the monotonic clock is sleep; a long batch is not."""
+    def test_note_and_catchup_only_after_a_long_sleep(self):
+        from unittest import mock
+        state = {}
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(W, "HOME", Path(t)), \
+             mock.patch.object(W, "notify") as notify:
+            self.assertEqual(WT.check_sleep(state, 1_000_000.0, 50.0), 0)            # first loop: nothing to compare
+            self.assertEqual(WT.check_sleep(state, 1_003_600.0, 3650.0), 0)          # an hour-long batch: both clocks moved
+            self.assertEqual(WT.check_sleep(state, 1_003_660.0 + 600, 3710.0), 0)    # 10 min asleep: below the limit
+            notify.assert_not_called()
+            self.assertEqual(WT.check_sleep(state, 1_004_260.0 + 7200, 3710.0), 120)  # 2 hours asleep
+            notify.assert_called_once()
+            self.assertIn("Mac was asleep", notify.call_args[0][0])
+            self.assertEqual(state["catchup_from"], datetime.fromtimestamp(1_004_260.0) - __import__("datetime").timedelta(minutes=30))
+            self.assertTrue((Path(t) / WT.CATCHUP_FILE).exists())
+
+    def test_switched_off_and_failed_note_never_raises(self):
+        from unittest import mock
+        with mock.patch.object(W, "notify", side_effect=OSError("offline")), tempfile.TemporaryDirectory() as t, \
+             mock.patch.object(W, "HOME", Path(t)):
+            state = {"clock": (0.0, 0.0)}
+            self.assertEqual(WT.check_sleep(state, 7200.0, 0.0), 120)                # note fails, sleep still handled
+            with mock.patch.dict(WT.WCFG, {"sleep_note_minutes": 0}):
+                self.assertEqual(WT.check_sleep({"clock": (0.0, 0.0)}, 7200.0, 0.0), 0)
+
+
+class ShareHeartbeatTests(unittest.TestCase):
+    def test_heartbeat_is_written_throttled_and_never_raises(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t:
+            wd = Path(t) / "data" / "watchdog"
+            with mock.patch.object(WT, "watchdog_dir", return_value=wd):
+                state = {}
+                WT.share_beat(state, Path(t) / "cam", now=1000.0)
+                first = (wd / "mac_heartbeat").read_text()
+                WT.share_beat(state, Path(t) / "cam", now=1010.0)                   # too soon: unchanged
+                self.assertEqual((wd / "mac_heartbeat").read_text(), first)
+                WT.share_beat(state, Path(t) / "cam", now=1000.0 + WT.WCFG["share_heartbeat_seconds"])
+                self.assertNotEqual((wd / "mac_heartbeat").read_text(), first)
+            with mock.patch.object(WT, "watchdog_dir", return_value=Path("/nonexistent-root/watchdog")):
+                WT.share_beat({}, Path(t) / "cam", now=5000.0)                     # cannot write: no exception
+
+
+class InstallWatchdogTests(unittest.TestCase):
+    def test_install_copies_script_and_owner_only_secrets(self):
+        import contextlib, io, stat
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t:
+            wd = Path(t) / "watchdog"
+            with mock.patch.object(WT, "watchdog_dir", return_value=wd), mock.patch.object(W, "topic", return_value="lpr-secret"), \
+                 contextlib.redirect_stdout(io.StringIO()) as out:
+                WT.install_watchdog(Path(t) / "cam", "/volume1/share/cam")
+            self.assertIn("/volume1/share/cam", out.getvalue())
+            self.assertTrue((wd / "lpr_watchdog.sh").read_text().startswith("#!/bin/bash"))
+            self.assertEqual((wd / "ntfy_topic").read_text().strip(), "lpr-secret")
+            for name in ("ntfy_topic", "ntfy_server"):
+                self.assertEqual(stat.S_IMODE((wd / name).stat().st_mode), 0o600)
+            with mock.patch.object(WT, "watchdog_dir", return_value=wd), mock.patch.object(W, "topic", return_value=None):
+                with self.assertRaises(SystemExit):
+                    WT.install_watchdog(Path(t) / "cam")
+
+
+@unittest.skipUnless(__import__("shutil").which("bash"), "needs bash")
+class NasWatchdogScriptTests(unittest.TestCase):
+    """The shell script itself, against fake folders. No ntfy topic, so it only writes watchdog.log."""
+    def setUp(self):
+        from importlib import resources
+        self.tmp = tempfile.TemporaryDirectory()
+        t = Path(self.tmp.name)
+        self.wd, self.cam = t / "watchdog", t / "cam"
+        self.wd.mkdir()
+        (self.wd / "lpr_watchdog.sh").write_bytes(resources.files("lpr_dav_ocr").joinpath("nas_watchdog.sh").read_bytes())
+        self.day = self.cam / datetime.now().strftime("%Y-%m-%d")
+        self.day.mkdir(parents=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_dog(self, **env):
+        import os, subprocess
+        e = dict(os.environ, LPR_DAY_FROM="0", LPR_DAY_TO="24", **env)
+        subprocess.run(["bash", str(self.wd / "lpr_watchdog.sh"), str(self.cam)], env=e, check=True, capture_output=True)
+        p = self.wd / "watchdog.log"
+        return p.read_text().splitlines() if p.exists() else []
+
+    def age(self, path, seconds):
+        import os, time
+        path.touch()
+        os.utime(path, (time.time() - seconds, time.time() - seconds))
+
+    def test_alerts_once_when_the_watcher_stops_and_once_when_it_resumes(self):
+        self.age(self.wd / "mac_heartbeat", 3600)                 # an hour without the watcher
+        self.age(self.day / "10.00.00-10.00.20[M][0@0][0].dav", 60)
+        self.assertEqual(len(self.run_dog()), 1)
+        self.assertIn("clips not being processed", self.run_dog()[0])
+        self.assertEqual(len(self.run_dog()), 1)                  # no repeat
+        self.age(self.wd / "mac_heartbeat", 10)
+        log = self.run_dog()
+        self.assertEqual(len(log), 2)
+        self.assertIn("processing resumed", log[1])
+
+    def test_quiet_camera_by_day(self):
+        self.age(self.wd / "mac_heartbeat", 10)
+        self.age(self.day / "06.00.00-06.00.20[M][0@0][0].dav", 4 * 3600)
+        log = self.run_dog()
+        self.assertEqual(len(log), 1)
+        self.assertIn("no new clips from the camera", log[0])
+
+    def test_quiet_when_all_is_well_and_usage_error_without_camera(self):
+        import subprocess
+        self.age(self.wd / "mac_heartbeat", 10)
+        self.age(self.day / "10.00.00-10.00.20[M][0@0][0].dav", 60)
+        self.assertEqual(self.run_dog(), [])
+        r = subprocess.run(["bash", str(self.wd / "lpr_watchdog.sh")], capture_output=True)
+        self.assertEqual(r.returncode, 2)

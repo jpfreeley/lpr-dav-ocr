@@ -86,6 +86,31 @@ Watchlist alerts are sent for today's and yesterday's clips, so they can arrive 
 
 When Homebrew upgrades Python it deletes the old version. A watcher started before the upgrade keeps running on the deleted binary, and macOS can then refuse it access to the share: every cycle logs `cycle error: PermissionError(1, 'Operation not permitted')`, and no clip is read. A new process on the new Python works. After `denied_restart_seconds` (600) of this the watcher sends one "restarted itself" alert, restarts the launchd labels in `restart_labels` (add the review server's label there if you run it under launchd, since it has the same problem), and exits. launchd starts it again. Run by hand, restart it yourself.
 
+### When the Mac sleeps
+
+A closed lid or a sleeping Mac stops the watcher, and it cannot send anything while asleep. On wake it compares the wall clock with the monotonic clock, which stops during sleep, so a long batch is not mistaken for sleep. After a sleep of `sleep_note_minutes` (20) or more it logs `Mac was asleep about N min (since HH:MM)`, sends one "Mac was asleep" note with the hours that were missed, and starts a [catch-up](#catch-up) from 30 minutes before the sleep.
+
+### NAS watchdog
+
+Nothing on the Mac can report that the Mac itself is asleep or off. The NAS watchdog runs on the file server instead. The watcher writes the time to `<data_root>/watchdog/mac_heartbeat` every `share_heartbeat_seconds` (300). The watchdog, run by the server every 15 minutes, sends one alert for each of these, and one more when it clears:
+
+- **Clips not being processed:** no heartbeat for 30 minutes while newer clips are arriving. The Mac is asleep or off, or the watcher is failing.
+- **No new clips from the camera:** between 07:00 and 21:00, no new clip for 3 hours.
+
+Every message is also appended to `watchdog.log` in the same folder. Install it from the Mac, after `lpr watch --init`:
+
+```bash
+lpr watch --install-watchdog /volume1/<share>/<camera-id>
+```
+
+This copies the script, the ntfy topic and the ntfy server into `<data_root>/watchdog`, readable by the owner only (the topic is a secret), and prints the command to schedule. Give the camera folder as the server sees it; on a Synology NAS that is under `/volume1/`. Then, on a Synology NAS, open Control Panel > Task Scheduler > Create > Scheduled Task > User-defined script:
+
+1. User: root.
+2. Schedule: daily, first run 00:00, **repeat every 15 minutes**, last run 23:45. Without the repeat it runs once a day and an outage is reported hours late.
+3. Run command: `bash /volume1/<share>/<data folder>/watchdog/lpr_watchdog.sh /volume1/<share>/<camera-id>`.
+
+Thresholds can be changed with `LPR_STALE`, `LPR_QUIET`, `LPR_DAY_FROM` and `LPR_DAY_TO` in front of that command. Run it once with "Run" and read `watchdog.log` to check it: with the watcher running it logs nothing.
+
 ## Running it unattended (macOS)
 
 ```bash

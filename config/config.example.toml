@@ -88,6 +88,8 @@ catchup_hours = 168       # after an outage: read the clips that arrived meanwhi
 max_batch = 60            # clips per batch at most, newest first; 0 = no limit
 denied_restart_seconds = 600   # share access denied this long (e.g. after a Python update): alert and restart; 0 = off
 restart_labels = []       # launchd labels to restart with it, e.g. ["com.example.lpr-review"]
+sleep_note_minutes = 20   # Mac asleep this long: one ntfy note on wake, then a catch-up; 0 = off
+share_heartbeat_seconds = 300  # write <data_root>/watchdog/mac_heartbeat this often for the NAS watchdog; 0 = off
 
 [ntfy]
 enabled = true
