@@ -18,7 +18,7 @@
 | `watch`, `watchlist` | `lpr watch`, `lpr watchlist` | Unattended processing of new clips, watchlist matching, ntfy alerts. |
 | `dedupe` | `lpr dedupe` | Merge duplicate sightings, keep the clearer frame ([ADR 0014](adr/0014-merge-duplicate-sightings.md)). |
 | `vehicles` | `lpr vehicles` | Local make, body, year and color index from NYC ticket data ([ADR 0016](adr/0016-local-vehicle-index-from-ticket-data.md)). |
-| `cleanup` | `lpr cleanup` | Gray frame rewrite, cache, trash and log cleanup ([ADR 0017](adr/0017-lossless-gray-storage-and-nightly-cleanup.md)). |
+| `cleanup` | `lpr cleanup` | Gray frame rewrite, cache, trash, frame retention and log cleanup ([ADR 0017](adr/0017-lossless-gray-storage-and-nightly-cleanup.md), [ADR 0021](adr/0021-frame-retention-with-plate-crops.md)). |
 | `ops`, `review/reports` | `lpr ops` | Data for the Operations and Reports pages ([ADR 0018](adr/0018-operations-page-and-storage-snapshots.md)). |
 | `seen` | `lpr seen` | Exact-match history of one plate. |
 | `config` | `lpr config` | Defaults, TOML file, environment. |

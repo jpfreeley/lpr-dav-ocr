@@ -102,6 +102,7 @@ record, the page says it was marked stale before the record changed. **undo** re
 lpr cleanup                              # report what could be freed (changes nothing)
 lpr cleanup --apply                      # do the safe steps
 lpr cleanup --apply --only trash --trash-days 30    # also delete merged-away frames older than 30 days
+lpr cleanup --only retention --frame-days 92        # report which full frames older than 92 days would go
 ```
 
 What it does, and what it never does:
@@ -113,18 +114,21 @@ What it does, and what it never does:
 | vacuum | The vehicle index is compacted when more than 15% of it is free space. | none |
 | logs | Logs over 10 MB keep their last megabyte. | old log lines |
 | trash | Merged-away frames older than `--trash-days`. Only when you ask. | **yes** |
+| retention | Full frames older than `--frame-days`, after a crop of the plate is saved in `<data_root>/plates/<date>/` and read back. Frames that match the watchlist (exact or one wrong character), that you corrected or marked gold, and frames with no plate outline stay. If the labels or the watchlist cannot be read, nothing is deleted. The review page shows the kept crop in its place on a dark frame. Results go to `<home>/logs/retention.log`. Only when you ask (`watch.frame_keep_days`). | **yes** |
 
 On the author's data, about 5.4 GB of frames and 4.3 GB of cache could be freed from a 8.9 GB frame folder and a 5.3 GB cache,
 and new frames save about 1.3 GB a day.
 
-The watcher runs the safe steps once a day between 02:00 and 06:00 at low priority (`watch.cleanup_days`). Or use cron:
+The watcher runs the safe steps once a day between 02:00 and 06:00 at low priority (`watch.cleanup_days`), plus trash and
+retention when `trash_keep_days` and `frame_keep_days` are set. Or use cron:
 
 ```
 30 3 * * *  /path/to/venv/bin/lpr cleanup --apply --max-seconds 3000
 ```
 
 A run stops after `--max-seconds` and continues next time; two runs never overlap. It does not touch the camera's own clips.
-An option this does not take, because it loses pixels: replacing old full frames with JPEGs would save another 60% but
+With retention, full frames level off at about `frame_keep_days` times the daily volume (about 0.6 GB a day on the author's
+data). An option this does not take, because it loses pixels: replacing old full frames with JPEGs would save another 60% but
 makes re-reading and reviewing them worse.
 
 ### Operations and storage snapshots
