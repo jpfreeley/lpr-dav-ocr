@@ -1,9 +1,9 @@
 """Give disk space back, safely: `lpr cleanup` reports what it could free, `lpr cleanup --apply` does it.
 
-  lpr cleanup [--apply] [--only frames,cache,trash,vacuum,logs] [--cache-mb 1024] [--cache-days 14]
-              [--trash-days N] [--max-seconds 900]
+  lpr cleanup [--apply] [--only frames,cache,trash,retention,vacuum,logs] [--cache-mb 1024] [--cache-days 14]
+              [--trash-days N] [--frame-days N] [--max-seconds 900]
 
-Every step is either lossless or only removes something that can be made again:
+Every step is either lossless or only removes something that can be made again, except trash and retention:
 
   frames  Saved frames are grayscale (an infrared camera) but stored as three identical color channels. Rewriting them as
           single-channel PNGs keeps every pixel and the file name, and cuts a frame to about 37% of its size. Each new file is
@@ -12,7 +12,9 @@ Every step is either lossless or only removes something that can be made again:
           oldest files go until it is under --cache-mb and nothing is older than --cache-days. The page refetches from the
           share when it needs one again.
   trash   Frames that `lpr dedupe` merged away wait in <data_root>/trash. With --trash-days N (N > 0), files older than N days
-          are deleted for good, counted from the day they were merged. Off unless you ask: this is the one step that removes data.
+          are deleted for good, counted from the day they were merged. Off unless you ask: this step removes data.
+  retention  With --frame-days N (N > 0), full frames older than N days are deleted for good, after a crop of the plate is
+          saved. Watchlist matches, corrected reads and gold frames stay. Off unless you ask. See retention.py.
   vacuum  SQLite does not shrink a file after rows are replaced. When more than 15% of the vehicle index is free space,
           rebuild it (not while an import or refresh is running).
   logs    Logs larger than 10 MB keep only their last megabyte.
@@ -35,7 +37,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-STEPS = ("frames", "cache", "trash", "vacuum", "logs")
+STEPS = ("frames", "cache", "trash", "retention", "vacuum", "logs")
 SAFE_STEPS = ("frames", "cache", "vacuum", "logs")      # what a scheduled run does unless you ask for more
 DONE_MARK = ".gray_done"                                    # a day folder with this file has no color-channel frames left
 FRESH_SECONDS = 600                                      # a frame younger than this may still be in use
@@ -241,6 +243,42 @@ def step_trash(root, apply, trash_days, log, now=None):
     return size
 
 
+def step_retention(root, home, apply, frame_days, deadline, log, today=None):
+    """Delete full frames older than frame_days, keeping a plate crop of each. Any doubt: keep the frame."""
+    if frame_days <= 0:
+        log("retention: off (use --frame-days N to delete full frames older than N days)")
+        return 0
+    from . import retention as RT
+    from . import watchlist as WL
+    root = Path(root)
+    freed = done = failed = 0
+    try:
+        go, kept = RT.plan(root, frame_days, RT.watchlist_entries(home), WL.match, today)
+        known = {}
+        for p, sp in go:
+            if apply and time.time() > deadline:
+                break
+            size = p.stat().st_size
+            if apply:
+                folder = root / "plates" / p.parent.name
+                if folder not in known:
+                    known[folder] = RT._csv(folder / "crops.csv")
+                if not RT.save_crop(p, sp, folder, known[folder]):
+                    failed += 1
+                    continue
+                p.unlink()
+            freed += size
+            done += 1
+        text = (f"retention: {'deleted' if apply else 'would delete'} {done} of {len(go)} full frame(s) older than {frame_days} days ({human(freed)}); kept "
+                + ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in kept.items()) + (f"; {failed} crop(s) failed, frames kept" if failed else ""))
+    except Exception as e:
+        text = f"retention: stopped after {done} frame(s), nothing more deleted: {type(e).__name__}: {e}"
+    log(text)
+    if apply:
+        RT.note(home, text)
+    return freed
+
+
 def step_vacuum(home, apply, log):
     p = Path(home) / "vehicles.sqlite"
     if not p.is_file():
@@ -290,7 +328,7 @@ def step_logs(home, apply, log, max_mb=10, keep=1024 * 1024):
     return freed
 
 
-def run(root=None, home=None, apply=False, only=SAFE_STEPS, cache_mb=1024, cache_days=14, trash_days=0, max_seconds=900, log=print):
+def run(root=None, home=None, apply=False, only=SAFE_STEPS, cache_mb=1024, cache_days=14, trash_days=0, max_seconds=900, log=print, frame_days=0):
     root, home = resolve(root, home)
     deadline = time.time() + max_seconds
     freed = {}
@@ -300,6 +338,8 @@ def run(root=None, home=None, apply=False, only=SAFE_STEPS, cache_mb=1024, cache
         freed["cache"] = step_cache(home, apply, cache_mb, cache_days, log)
     if "trash" in only:
         freed["trash"] = step_trash(root, apply, trash_days, log)
+    if "retention" in only:
+        freed["retention"] = step_retention(root, home, apply, frame_days, deadline, log)
     if "vacuum" in only:
         freed["vacuum"] = step_vacuum(home, apply, log)
     if "logs" in only:
@@ -311,10 +351,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="lpr cleanup", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", help="data root (default: the configured one)")
     ap.add_argument("--apply", action="store_true", help="do it (the default only reports)")
-    ap.add_argument("--only", default=",".join(SAFE_STEPS), help="steps to run, from: " + ", ".join(STEPS) + " (default: all but trash)")
+    ap.add_argument("--only", default=",".join(SAFE_STEPS), help="steps to run, from: " + ", ".join(STEPS) + " (default: all but trash and retention)")
     ap.add_argument("--cache-mb", type=int, default=1024)
     ap.add_argument("--cache-days", type=int, default=14)
     ap.add_argument("--trash-days", type=int, default=0, help="delete merged-away frames older than this many days (0: never)")
+    ap.add_argument("--frame-days", type=int, default=0, help="delete full frames older than this many days, keeping a plate crop (0: never)")
     ap.add_argument("--max-seconds", type=int, default=900)
     ap.add_argument("--home", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
@@ -329,7 +370,7 @@ def main(argv=None):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         sys.exit("another cleanup is already running")
-    freed = run(root, home, a.apply, only, a.cache_mb, a.cache_days, a.trash_days, a.max_seconds)
+    freed = run(root, home, a.apply, only, a.cache_mb, a.cache_days, a.trash_days, a.max_seconds, frame_days=a.frame_days)
     if a.apply:
         mark_done(home)
         try:                                    # one line a day for the Operations page (size of each part of the data root)

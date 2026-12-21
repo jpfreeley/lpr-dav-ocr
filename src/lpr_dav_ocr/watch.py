@@ -261,13 +261,15 @@ _ctry = [0.0]
 
 def maybe_cleanup():
     """Once a day, in the small hours, free disk space (cleanup.py: gray frames, image cache, index, logs) in the background.
-    Never stops the watcher. It never deletes merged-away frames unless you set a trash age."""
+    Never stops the watcher. It deletes merged-away frames and old full frames only when
+    trash_keep_days and frame_keep_days are set."""
     try:
         if time.time() - _ctry[0] < 3600 or not WCFG["cleanup_days"] > 0:
             return
         if CL.due(WCFG["cleanup_days"], _config.home(CFG)):
             _ctry[0] = time.time()
-            subprocess.Popen([sys.executable, "-m", "lpr_dav_ocr.cleanup", "--apply", "--trash-days", str(WCFG["trash_keep_days"]), "--cache-mb", str(WCFG["cache_mb"]), "--max-seconds", "3000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            subprocess.Popen([sys.executable, "-m", "lpr_dav_ocr.cleanup", "--apply", "--only", "frames,cache,trash,retention,vacuum,logs",
+                              "--trash-days", str(WCFG["trash_keep_days"]), "--frame-days", str(WCFG["frame_keep_days"]), "--cache-mb", str(WCFG["cache_mb"]), "--max-seconds", "3000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              preexec_fn=lambda: os.nice(10), start_new_session=True)
             log("disk cleanup started in the background")
     except Exception as ex:

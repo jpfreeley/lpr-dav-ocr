@@ -26,3 +26,4 @@ from where the decision shows up.
 | [0018](0018-operations-page-and-storage-snapshots.md) | Operations page fed by cheap reads and a daily snapshot |
 | [0019](0019-self-check-alerts-only-on-trouble.md) | A self-check that speaks only when something needs attention |
 | [0020](0020-review-queues-value-gold-and-pair-check.md) | Review queues that spend human time where it changes the most |
+| [0021](0021-frame-retention-with-plate-crops.md) | Delete old full frames, keep a plate crop |
