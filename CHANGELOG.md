@@ -26,6 +26,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ### Fixed
 - Watcher: the nightly cleanup never ran the trash step, so `trash_keep_days` had no effect. The watcher now asks for it.
+- Review server: the By hour page and other pages could wait 15 to 30 seconds, long enough for the browser to give up and show nothing. The day list (asked for by every page) and the list of all reads were rebuilt from every day while the request waited, every 3 and 20 seconds. Both now answer from the last build and rebuild in the background; a saved label updates its own day at once.
 - Watcher: an outage longer than about a day was never fully caught up. The watcher only looked at today's and yesterday's folders, and the catch-up window closed after 24 hours.
 - Watcher: the heartbeat is also touched every 30 seconds while a reading or second-pass step runs, so a large backlog is not mistaken for a stopped watcher. As a fallback for the detached cleanup and vehicle jobs, the Operations page allows up to 60 minutes of quiet while one of them runs. The watcher error line now says how long ago the error happened.
 - A clip is counted once when the SMB folder lists it several times (seen on a folder of about 250 clips that listed 4,096 entries). It inflated the clips-waiting count and could hand the same clip to the reader repeatedly.

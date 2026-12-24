@@ -3,6 +3,7 @@ import http.client
 import json
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 from http.server import ThreadingHTTPServer
@@ -40,6 +41,13 @@ def write_day(root):
                 v.writerow([image, p, c, p2, c2, int(p == p2), 100, 100, 340, 220, "3.2" if shape == "wide" else "2.1", shape, 2])
             # frames themselves are not needed for the API tests
     return [f"{DAY}_{t}-{t}-{p}_{c:.2f}.png" for t, p, c, *_ in plates]
+
+
+def idle(busy, timeout=10):
+    """Wait until a background cache rebuild has finished."""
+    end = time.monotonic() + timeout
+    while busy() and time.monotonic() < end:
+        time.sleep(0.01)
 
 
 class ServerTests(unittest.TestCase):
@@ -281,6 +289,24 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(self.store.sightings("DEMO002", unverified=True)["count"], 0)     # the wrong read is gone
         self.store.add_label({"image": self.images[2], "verdict": "notplate", "state": "UNKN"})
         self.assertEqual(self.store.sightings("DEMO003", unverified=True)["count"], 0)     # not a plate: never listed
+
+    def test_stale_reads_answer_at_once_and_rebuild_in_the_background(self):
+        st = self.store
+        st.reads()
+        idle(lambda: st._reads_busy)                        # a rebuild started by an earlier label must finish first
+        t, rows = st._reads_cache
+        st._reads_cache = (t - 100, rows)                   # old enough to need a rebuild
+        gate, started = threading.Event(), threading.Event()
+        st._build_reads = lambda: (started.set(), gate.wait(5))
+        try:
+            t0 = time.monotonic()
+            self.assertEqual(len(st.reads(unverified=True)), len(rows))      # the old list, without waiting
+            self.assertLess(time.monotonic() - t0, 1)
+            self.assertTrue(started.wait(2))
+        finally:
+            gate.set()
+            del st._build_reads
+            st._reads_busy = False
 
     def test_search_suggestions(self):
         s = self.store.plate_search("DEMO0")
@@ -1154,7 +1180,11 @@ class CacheTests(unittest.TestCase):
         self.assertIsNot(after, before)
         self.assertEqual(after[0]["left"], left - 1)                             # the saved plate no longer counts as waiting
 
-    def test_days_is_rebuilt_after_the_keep_time(self):
+    def test_days_is_rebuilt_in_the_background_after_the_keep_time(self):
         before = self.store.days()
-        with mock.patch.object(S.time, "monotonic", return_value=S.time.monotonic() + 10):
-            self.assertIsNot(self.store.days(), before)
+        idle(lambda: self.store._days_busy)
+        before = self.store.days()
+        with mock.patch.object(S.time, "monotonic", return_value=S.time.monotonic() + 11):
+            self.assertIs(self.store.days(), before)                            # the last build, at once
+        idle(lambda: self.store._days_busy)
+        self.assertIsNot(self.store.days(), before)                             # then the new one
