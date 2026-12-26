@@ -113,6 +113,7 @@ Every one of these is also a `lpr process` flag (`lpr process -h`).
 | `cleanup_days` | 1 | Once a day, between 02:00 and 06:00, the watcher frees disk space in the background ([`lpr cleanup`](usage.md#freeing-disk-space)): saved frames are rewritten as gray PNGs (lossless), the image cache and logs are trimmed, the vehicle index is compacted. 0 switches it off. |
 | `cache_mb` | 1024 | Size limit for the review page's image cache. |
 | `trash_keep_days` | 0 | Delete frames that `lpr dedupe` merged away after this many days. 0 keeps them until you run `lpr dedupe --purge`. |
+| `frame_keep_days` | 0 | Delete full frames older than this many days ([retention](usage.md#freeing-disk-space)). Before each delete a crop of the plate is saved in `<data_root>/plates/` and checked. Frames that match the watchlist, that you corrected or marked gold, and frames with no plate outline stay. 0 keeps all. |
 | `dedupe_window` | 30 | Seconds. Reads of one plate this close together are one sighting. |
 | `workers` | 1 | Day workers for the watcher's batches. Keep it low. |
 | `day_threads` | 2 | Day: threads per worker, and for the second pass. Caps the detector threads (`LPR_THREADS`), so a batch does not use every core. |

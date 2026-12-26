@@ -22,6 +22,7 @@ from . import reports as _reports
 from .. import vehicles as _veh
 from .. import clarity as _clarity
 from .. import ops as _ops
+from .. import retention as _retention
 
 CFG = _config.load()
 TILT, FPS = CFG["camera"]["tilt_degrees"], CFG["camera"]["fps"]
@@ -937,6 +938,11 @@ def make_handler(store):
                 name = unquote(u.path[5:])
                 day = store.day_of(name)
                 p = (store.frames(day) / name).resolve() if day else None
+                if p and p.parent == store.frames(day).resolve() and p.suffix == ".png" and not p.is_file():
+                    rows = {r["image"]: r for r in store._read(store.root / "plates" / day / "crops.csv", "csv")}      # frame deleted by age: show the kept crop
+                    data = _retention.composite(store.root, day, p.name, rows)
+                    if data:
+                        return self._send(200, data, "image/png")
                 if not p or p.parent != store.frames(day).resolve() or p.suffix != ".png" or not p.is_file():
                     return self._send(404, {"error": "not found"})
                 local = store.imgcache / name

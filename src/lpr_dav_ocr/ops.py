@@ -200,7 +200,7 @@ def _tree(p):
 def storage_snapshot(home, root):
     """Measure the data root and append one line to storage_history.jsonl. Slow over SMB; run once a day."""
     root = Path(root)
-    parts = {n: _tree(root / n) for n in ("frames", "trash", "crops", "labels", "reports") if (root / n).is_dir()}
+    parts = {n: _tree(root / n) for n in ("frames", "trash", "crops", "plates", "labels", "reports") if (root / n).is_dir()}
     parts["vehicle index"] = _size(Path(home) / "vehicles.sqlite")
     parts["image cache"] = _tree(Path(home) / "imgcache")
     rec = dict(epoch=time.time(), ts=datetime.now().astimezone().isoformat(timespec="seconds"), parts=parts,

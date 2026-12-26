@@ -132,6 +132,9 @@ DEFAULTS = {
         "cache_mb": 1024,
         # Delete frames that `lpr dedupe` merged away once they are this many days old. 0 keeps them until you purge them.
         "trash_keep_days": 0,
+        # Delete full frames older than this many days, after saving a crop of the plate in <data_root>/plates. Frames that
+        # match the watchlist, that you corrected or marked gold, and frames with no plate outline stay. 0 keeps all.
+        "frame_keep_days": 0,
     },
     "ntfy": {
         "enabled": True,

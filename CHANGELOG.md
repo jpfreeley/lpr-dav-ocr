@@ -6,6 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 
 ### Added
 
+- Cleanup: optional retention of full frames (`watch.frame_keep_days`, `lpr cleanup --frame-days N`, off by default). Full frames older than N days are deleted after a verified crop of the plate is saved in `<data_root>/plates/`. Frames that match the watchlist, corrected or gold frames, and frames with no plate outline stay. The review page shows the kept crop in place. See ADR 0021.
 - Review and duplicate merge: all 50 state names are known non-plate words by default (`review.not_plate_texts`), not only `NEWYORK` and `TEXAS`, plus the clipped reads `NEWYO`, `NEWJERSE`, `EWJERSEY`, `JERSEY`, `ERSEY` and `SLAND`. The two steps now share one default list.
 - Watcher: a "Mac was asleep" ntfy note after a sleep of `sleep_note_minutes` (20) or more, with the hours missed, followed by a catch-up from 30 minutes before the sleep.
 - NAS watchdog: the watcher writes `<data_root>/watchdog/mac_heartbeat` every `share_heartbeat_seconds` (300), and `lpr watch --install-watchdog` installs a script for the file server that alerts when the heartbeat stops while clips keep arriving, and when the camera sends no clip for 3 hours by day.
@@ -24,6 +25,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). Versions follow 
 - Review page, **Pair check** view: for every pair of verified or auto-accepted plates that are one character apart, it shows the plate with less support (a vehicle in the ticket data, then verified by you, then more sightings), with the other plate named in the reason. Saving a label from this view marks the plate as checked and it leaves the queue.
 
 ### Fixed
+- Watcher: the nightly cleanup never ran the trash step, so `trash_keep_days` had no effect. The watcher now asks for it.
 - Watcher: an outage longer than about a day was never fully caught up. The watcher only looked at today's and yesterday's folders, and the catch-up window closed after 24 hours.
 - Watcher: the heartbeat is also touched every 30 seconds while a reading or second-pass step runs, so a large backlog is not mistaken for a stopped watcher. As a fallback for the detached cleanup and vehicle jobs, the Operations page allows up to 60 minutes of quiet while one of them runs. The watcher error line now says how long ago the error happened.
 - A clip is counted once when the SMB folder lists it several times (seen on a folder of about 250 clips that listed 4,096 entries). It inflated the clips-waiting count and could hand the same clip to the reader repeatedly.
