@@ -208,21 +208,41 @@ class Store:
         return {r["image"]: r for r in self._read(self.labels_path, "jsonl")}
 
     def days(self):
-        """Every day folder with an index.csv, oldest first, with review counts. Kept 3 s: every page request asks for it."""
+        """Every day folder with an index.csv, oldest first, with review counts. Every page request asks for it, and building it
+        reads every day (many seconds), so: answer from the last build and rebuild in the background when it is older than 10 s.
+        Only the very first call waits. A label updates its own day at once (_patch_days)."""
         c = getattr(self, "_days_cache", None)
-        if c and time.monotonic() - c[0] < 3:
-            return c[1]
-        names = sorted(p.name for p in self.base.iterdir() if re.fullmatch(r"\d{4}-\d\d-\d\d", p.name) and (p / "index.csv").exists()) if self.base.is_dir() else []
-        out = []
-        for d in names:
-            its = self.items(d)
-            out.append(dict(day=d, total=len(its), left=sum(1 for i in its if i["ready"] and not i["label"] and not i["auto"] and not i["rejected"]),
-                            auto=sum(1 for i in its if i["auto"] and not i["label"]),
-                            rejected=sum(1 for i in its if i["rejected"] and not i["label"]),
-                            recheck=sum(1 for i in its if self.needs_recheck(i)),
-                            waiting=sum(1 for i in its if not i["ready"] and not i["label"])))
-        self._days_cache = (time.monotonic(), out)
-        return out
+        if c is None:
+            return self._build_days()
+        if (time.monotonic() - c[0] > 10 or getattr(self, "_days_stale", False)) and not getattr(self, "_days_busy", False):
+            self._days_busy = True
+            threading.Thread(target=self._build_days, daemon=True).start()
+        return c[1]
+
+    def _day_entry(self, d):
+        its = self.items(d)
+        return dict(day=d, total=len(its), left=sum(1 for i in its if i["ready"] and not i["label"] and not i["auto"] and not i["rejected"]),
+                    auto=sum(1 for i in its if i["auto"] and not i["label"]),
+                    rejected=sum(1 for i in its if i["rejected"] and not i["label"]),
+                    recheck=sum(1 for i in its if self.needs_recheck(i)),
+                    waiting=sum(1 for i in its if not i["ready"] and not i["label"]))
+
+    def _build_days(self):
+        self._days_busy, self._days_stale = True, False
+        try:
+            names = sorted(p.name for p in self.base.iterdir() if re.fullmatch(r"\d{4}-\d\d-\d\d", p.name) and (p / "index.csv").exists()) if self.base.is_dir() else []
+            out = [self._day_entry(d) for d in names]
+            self._days_cache = (time.monotonic(), out)
+            return out
+        finally:
+            self._days_busy = False
+
+    def _patch_days(self, image):
+        """Recount one day at once (cheap), so the counts on the next page include a label just saved."""
+        c, day = getattr(self, "_days_cache", None), self.day_of(image)
+        if c is None or not day:
+            return
+        self._days_cache = (c[0], [self._day_entry(day) if e["day"] == day else e for e in c[1]])
 
     def pick_day(self, want=None):
         ds = self.days()
@@ -475,8 +495,8 @@ class Store:
         if c:
             c[1].append(rec)
         self.__dict__.pop("_rec_cache", None)
-        self._reads_cache = None               # plate history and the recent-verified window depend on the mark
-        threading.Thread(target=self.reads, daemon=True).start()      # rebuild it in the background so the next page load is not the one that waits
+        self._reads_stale = True               # plate history and the recent-verified window depend on the mark: rebuilt in the background
+        self.reads()
         return rec
 
     @staticmethod
@@ -512,15 +532,38 @@ class Store:
     def reads(self, unverified=False):
         """(plate, basis, item) for every plate that is human verified or auto-accepted (plus unreviewed ones on request)."""
         c = getattr(self, "_reads_cache", None)
-        if c is None or time.time() - c[0] > 20:          # a few seconds of staleness is fine; labels clear it
+        if c is None:                                     # only the very first build blocks
+            c = self._build_reads()
+        elif (time.time() - c[0] > 20 or getattr(self, "_reads_stale", False)) and not getattr(self, "_reads_busy", False):
+            self._reads_busy = True                       # stale-while-revalidate: a rebuild reads every day and takes many seconds
+            threading.Thread(target=self._build_reads, daemon=True).start()
+        return [r for r in c[1] if unverified or r[1] != "unverified"]
+
+    def _patch_reads(self, image):
+        """Recompute the cached reads of one day (cheap) so a label shows at once, without the slow full rebuild."""
+        c, day = getattr(self, "_reads_cache", None), self.day_of(image)
+        if c is None or not day:
+            return
+        fresh = []
+        for i in self.items(day):
+            bs, t = self.basis(i)
+            if bs and t:
+                fresh.append((t, bs, i))
+        self._reads_cache = (c[0], [r for r in c[1] if r[2]["day"] != day] + fresh)
+
+    def _build_reads(self):
+        self._reads_busy, self._reads_stale = True, False
+        try:
             allr = []
             for d in self._day_names():
                 for i in self.items(d):
                     bs, t = self.basis(i)
                     if bs and t:
                         allr.append((t, bs, i))
-            c = self._reads_cache = (time.time(), allr)
-        return [r for r in c[1] if unverified or r[1] != "unverified"]
+            self._reads_cache = (time.time(), allr)
+            return self._reads_cache
+        finally:
+            self._reads_busy = False
 
     # --- gold standard frames: one very clear, unquestionable image per plate -------------------------------
     def gold_map(self):
@@ -873,10 +916,12 @@ class Store:
         c = self._cache.get(self.labels_path)
         if c:                                  # keep the cached read consistent with what was just written
             c[1].append(rec)
-        self._reads_cache = None               # plate history rebuilds from the new label
+        self._patch_reads(rec.get("image"))   # the labeled day now, so the next page shows the label
+        self._reads_stale = True               # every other day in the background (the recent-verified window spans days)
         self._value_cache = None
         self._pair_cache = None
-        self._days_cache = None
+        self._patch_days(rec.get("image"))
+        self._days_stale = True
 
     def save_crop(self, item, truth):
         """Leveled plate crop beside the label, for later training. Best effort."""
